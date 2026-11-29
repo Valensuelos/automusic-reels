@@ -2,6 +2,13 @@ import base64,io,math,random,subprocess,tempfile,wave
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont,ImageFilter,ImageChops
 FAMILIES=('sunset','rain','road','bokeh','stars')
+STOCK=(
+    'https://upload.wikimedia.org/wikipedia/commons/2/27/Golden_sunset_filmed_in_January.webm',
+    'https://upload.wikimedia.org/wikipedia/commons/9/95/Raindrops_against_the_window_in_the_night_city%2C_Las_Palmas.webm',
+    'https://upload.wikimedia.org/wikipedia/commons/e/ee/Sunrise_Glow_Over_Surf_Beach_with_Pink_Horizon_and_Vibrant_Sand_Tones.webm',
+    'https://upload.wikimedia.org/wikipedia/commons/e/eb/Cows_feeding_on_hay.webm',
+) # CC0. Source pages and authors listed in WordPress.
+
 
 def backdrop(kind,variant,path):
     w,h=360,640; rng=random.Random(125+variant*37+FAMILIES.index(kind)*231)
@@ -38,7 +45,7 @@ def backdrop(kind,variant,path):
 def render_cinematic(j,out):
     from render import W,H,P,F,S,ff,download,wrap
     duration=j['duration'];mode=j['mode'];kind=j['background'];variant=j.get('background_variant',0)
-    if kind not in (*FAMILIES,'custom') or type(variant)!=int or not 0<=variant<4:raise ValueError('Fundo inválido')
+    if kind not in (*FAMILIES,'custom','premium') or type(variant)!=int or not 0<=variant<4:raise ValueError('Fundo inválido')
     accent=(*P[j['theme']][2],255);white=(255,248,237,255);pos=j.get('logo_position','none');logo=None
     if pos not in ('none','top','corner','end'):raise ValueError('Posição inválida')
     if pos!='none':
@@ -54,13 +61,23 @@ def render_cinematic(j,out):
         d.text((W//2,y),s,font=f,fill=col,anchor='mm',stroke_width=2,stroke_fill=(8,6,12,210))
     small=ImageFont.truetype(S,33);sub=ImageFont.truetype(S,28)
     with tempfile.TemporaryDirectory() as tmp:
-        p=Path(tmp);bg=p/'background.mp4'
-        if kind=='custom':download(j['background_url'],bg)
+        p=Path(tmp);bg=p/'background.mp4';fmt='mov'
+        if kind=='premium':
+            bg=p/'background.webm';fmt='matroska'
+            print('Cinematic Premium — source:',STOCK[variant],flush=True)
+            try:download(STOCK[variant],bg)
+            except Exception as exc:raise RuntimeError('Fonte CC0 indisponível; escolha outro fundo.') from exc
+        elif kind=='custom':download(j['background_url'],bg)
         else:backdrop(kind,variant,bg)
-        probe=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-f','mov','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',str(bg)],capture_output=True,text=True,check=True,timeout=20).stdout.strip().split(',')
-        if len(probe)!=2 or not all(v.isdigit() and 1<=int(v)<=4096 for v in probe):raise ValueError('MP4 de fundo inválido ou acima de 4096 px')
-        layer=Image.new('RGBA',(W,H));d=ImageDraw.Draw(layer)
-        d.rounded_rectangle((98,650,925,1265),radius=42,fill=(9,6,15,98),outline=(*accent[:3],45),width=2)
+        probe=subprocess.run(['ffprobe','-v','error','-protocol_whitelist','file','-f',fmt,'-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',str(bg)],capture_output=True,text=True,check=True,timeout=20).stdout.strip().split(',')
+        if len(probe)!=2 or not all(v.isdigit() and 1<=int(v)<=4096 for v in probe):raise ValueError('Vídeo de fundo inválido ou acima de 4096 px')
+        layer=Image.new('RGBA',(W,H))
+        # Soft local contrast instead of obscuring the entire image.
+        shade=Image.new('L',(W,H));sd=ImageDraw.Draw(shade)
+        sd.rounded_rectangle((90,640,990,1280),radius=65,fill=155)
+        shade=shade.filter(ImageFilter.GaussianBlur(65));veil=Image.new('RGBA',(W,H),(8,6,12,0));veil.putalpha(shade);layer.alpha_composite(veil)
+        d=ImageDraw.Draw(layer)
+        d.rounded_rectangle((125,675,955,1245),radius=40,outline=(*accent[:3],55),width=2)
         if logo and pos=='top':place(layer,270,540,345)
         elif logo and pos=='corner':place(layer,175,210,310);center(d,j['profile'],430,small,accent)
         else:center(d,j['profile'],345,small,accent)
@@ -76,13 +93,13 @@ def render_cinematic(j,out):
             if len(rows)*step<=450:break
         else:raise ValueError('Frase longa demais para o layout')
         end_at=duration-2.5 if logo else duration
-        args=['-stream_loop','-1','-protocol_whitelist','file','-f','mov','-i',str(bg),'-i',str(p/'main.png')]
-        filters=["[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,eq=brightness=-0.13:saturation=1.08,format=yuv420p[bg]",f"[bg][1:v]overlay=enable='lt(t,{end_at})'[v1]"]
+        args=['-stream_loop','-1','-protocol_whitelist','file','-f',fmt,'-i',str(bg),'-i',str(p/'main.png')]
+        filters=["[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,eq=brightness=-0.035:contrast=1.04:saturation=1.08,format=yuv420p[bg]",f"[bg][1:v]overlay=enable='lt(t,{end_at})'[v1]"]
         prev='v1';y=int(970-(len(rows)-1)*step/2);n=2
         for i,row in enumerate(rows):
             line=Image.new('RGBA',(800,step+20));ld=ImageDraw.Draw(line);ld.text((400,(step+20)//2),row,font=f,anchor='mm',fill=accent if i==len(rows)-1 else white,stroke_width=2,stroke_fill=(8,6,12,255));line.save(p/f'line{i}.png');args+=['-i',str(p/f'line{i}.png')];when=i*min(.65,3/max(1,len(rows)));label=f'v{n}';filters.append(f"[{prev}][{n}:v]overlay=140:{y-(step+20)//2}:enable='between(t,{when:.3f},{end_at-.01})'[{label}]");prev=label;n+=1;y+=step
         if logo:
-            end=Image.new('RGBA',(W,H),(8,5,12,120));ed=ImageDraw.Draw(end);place(end,430,540,790);center(ed,'Siga para mais frases',1170,ImageFont.truetype(S,46),white);center(ed,j['handle'],1250,small,accent);end.save(p/'end.png');args+=['-i',str(p/'end.png')];filters.append(f"[{prev}][{n}:v]overlay=enable='gte(t,{end_at})'[outv]");prev='outv';n+=1
+            end=Image.new('RGBA',(W,H),(8,5,12,120));ed=ImageDraw.Draw(end);place(end,430,540,790);ed.line((450,1080,630,1080),fill=accent,width=3);center(ed,'Siga para mais frases',1170,ImageFont.truetype(S,46),white);center(ed,j['handle'],1250,small,accent);end.save(p/'end.png');args+=['-i',str(p/'end.png')];filters.append(f"[{prev}][{n}:v]overlay=enable='gte(t,{end_at})'[outv]");prev='outv';n+=1
         if mode=='own':
             download(j['audio_url'],p/'audio');ff(['-protocol_whitelist','file','-ss',str(j['start']),'-i',str(p/'audio'),'-map','0:a:0','-t',str(duration),'-vn','-ar','48000','-ac','2',str(p/'clip.wav')])
             with wave.open(str(p/'clip.wav')) as wav:
