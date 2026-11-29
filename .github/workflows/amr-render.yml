@@ -1,0 +1,36 @@
+name: AutoMusic Reels Render
+run-name: AMR ${{ inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Identificador do trabalho
+        required: true
+        type: string
+      job:
+        description: JSON do trabalho criado pelo plugin (dados públicos, sem segredos)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar dependências
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install 'Pillow>=10,<13'
+      - name: Renderizar
+        env:
+          AMR_JOB: ${{ inputs.job }}
+        run: python render.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reel-${{ inputs.job_id }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: error
