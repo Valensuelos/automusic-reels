@@ -31,7 +31,7 @@ def wrap(d,s,f,width):
     return rows
 def render(j,out):
     duration,mode,start,theme=[j[k] for k in ('duration','mode','start','theme')]
-    if not re.fullmatch('[a-f0-9]{32}',j['id']) or duration not in (15,30,60) or mode not in ('silent','meta','own') or theme not in P or type(start)!=int or not 0<=start<=999999: raise ValueError('Configuração inválida')
+    if not re.fullmatch('[a-f0-9]{32}',j['id']) or (type(duration)!=int or not (10<=duration<=120 if mode=='meta' else duration in (15,30,60))) or mode not in ('silent','meta','own') or theme not in P or type(start)!=int or not 0<=start<=999999: raise ValueError('Configuração inválida')
     for k,n in [('phrase',500),('category',100),('profile',150),('handle',150),('song',350)]:
         if not isinstance(j[k],str) or len(j[k])>n: raise ValueError('Texto inválido')
     if not j['phrase'].strip(): raise ValueError('Frase vazia')
@@ -92,11 +92,11 @@ def render(j,out):
                 if wav.getnframes()/wav.getframerate()<duration-.12: raise ValueError('Trecho de áudio incompleto')
             args+=['-i',str(p/'clip.wav')]
         else:args+=['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']
-        vf=f"zoompan=z='1.015+0.015*on/{duration*30}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={duration*30}:s=1080x1920:fps=30,fade=t=in:st=0:d=0.6,fade=t=out:st={duration-.6}:d=0.6"
+        vf=f"zoompan=z='1.015+0.015*on/{duration*30}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={duration*30}:s=1080x1920:fps=30,fade=t=out:st={duration-.6}:d=0.6"
         if end is not None:
             main_frames=duration*30-75
             zoom=f"zoompan=z='1.015+0.015*on/{main_frames}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={main_frames}:s=1080x1920:fps=30"
-            filters=f"[0:v]{zoom},setsar=1,fade=t=in:st=0:d=0.5[v0];[1:v]zoompan=z=1:d=75:s=1080x1920:fps=30,setsar=1,fade=t=out:st=2.1:d=0.4[v1];[v0][v1]concat=n=2:v=1:a=0[v]"
+            filters=f"[0:v]{zoom},setsar=1[v0];[1:v]zoompan=z=1:d=75:s=1080x1920:fps=30,setsar=1,fade=t=out:st=2.1:d=0.4[v1];[v0][v1]concat=n=2:v=1:a=0[v]"
             mapping=['-filter_complex_threads','1','-filter_complex',filters,'-map','[v]','-map','2:a:0']
         else: mapping=['-map','0:v:0','-map','1:a:0','-vf',vf]
         ff(args+mapping+['-t',str(duration),'-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-threads','2','-c:a','aac','-b:a','160k','-movflags','+faststart',str(out)])
