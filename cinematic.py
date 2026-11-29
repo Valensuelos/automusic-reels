@@ -80,7 +80,7 @@ def render_cinematic(j,out):
         filters=["[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,eq=brightness=-0.13:saturation=1.08,format=yuv420p[bg]",f"[bg][1:v]overlay=enable='lt(t,{end_at})'[v1]"]
         prev='v1';y=int(970-(len(rows)-1)*step/2);n=2
         for i,row in enumerate(rows):
-            line=Image.new('RGBA',(800,step+20));ld=ImageDraw.Draw(line);ld.text((400,(step+20)//2),row,font=f,anchor='mm',fill=accent if i==len(rows)-1 else white,stroke_width=2,stroke_fill=(8,6,12,255));line.save(p/f'line{i}.png');args+=['-i',str(p/f'line{i}.png')];when=.35+i*min(.65,3/max(1,len(rows)));label=f'v{n}';filters.append(f"[{prev}][{n}:v]overlay=140:{y-(step+20)//2}:enable='between(t,{when:.3f},{end_at-.01})'[{label}]");prev=label;n+=1;y+=step
+            line=Image.new('RGBA',(800,step+20));ld=ImageDraw.Draw(line);ld.text((400,(step+20)//2),row,font=f,anchor='mm',fill=accent if i==len(rows)-1 else white,stroke_width=2,stroke_fill=(8,6,12,255));line.save(p/f'line{i}.png');args+=['-i',str(p/f'line{i}.png')];when=i*min(.65,3/max(1,len(rows)));label=f'v{n}';filters.append(f"[{prev}][{n}:v]overlay=140:{y-(step+20)//2}:enable='between(t,{when:.3f},{end_at-.01})'[{label}]");prev=label;n+=1;y+=step
         if logo:
             end=Image.new('RGBA',(W,H),(8,5,12,120));ed=ImageDraw.Draw(end);place(end,430,540,790);center(ed,'Siga para mais frases',1170,ImageFont.truetype(S,46),white);center(ed,j['handle'],1250,small,accent);end.save(p/'end.png');args+=['-i',str(p/'end.png')];filters.append(f"[{prev}][{n}:v]overlay=enable='gte(t,{end_at})'[outv]");prev='outv';n+=1
         if mode=='own':
@@ -89,5 +89,5 @@ def render_cinematic(j,out):
                 if wav.getnframes()/wav.getframerate()<duration-.12:raise ValueError('Trecho de áudio incompleto')
             args+=['-i',str(p/'clip.wav')]
         else:args+=['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']
-        filters.append(f'[{prev}]fade=t=in:st=0:d=0.35,fade=t=out:st={duration-.35}:d=0.35[v]')
+        filters.append(f'[{prev}]fade=t=out:st={duration-.35}:d=0.35[v]')
         ff(args+['-filter_complex_threads','1','-filter_complex',';'.join(filters),'-map','[v]','-map',f'{n}:a:0','-t',str(duration),'-c:v','libx264','-preset','veryfast','-crf','23','-maxrate','6M','-bufsize','12M','-pix_fmt','yuv420p','-threads','2','-c:a','aac','-b:a','160k','-movflags','+faststart',str(out)])
