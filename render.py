@@ -1,4 +1,4 @@
-import json,os,re,random,subprocess,sys,tempfile,urllib.request,urllib.parse,ipaddress,socket,wave
+import base64,io,json,os,re,random,subprocess,sys,tempfile,urllib.request,urllib.parse,ipaddress,socket,wave
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 W,H=1080,1920
@@ -44,14 +44,29 @@ def render(j,out):
     def center(s,y,f,col):
         while d.textlength(s,font=f)>820 and len(s)>1: s=s[:-2]+'…'
         d.text((W//2,y),s,font=f,fill=col,anchor='mm')
+    logo=None; pos=j.get('logo_position','none')
+    if pos not in ('top','corner','end','none'): raise ValueError('Posição da logo inválida')
+    if pos!='none':
+        encoded=j.get('logo_b64','')
+        if not isinstance(encoded,str) or len(encoded)>56000: raise ValueError('Logo inválida')
+        with Image.open(io.BytesIO(base64.b64decode(encoded,validate=True))) as src:
+            if src.format!='WEBP' or max(src.size)>600: raise ValueError('Formato ou tamanho da logo inválido')
+            logo=src.convert('RGBA')
+    def place(target,logo,size,x,y):
+        asset=logo.resize((size,round(size*logo.height/logo.width)),Image.Resampling.LANCZOS)
+        target.paste(asset,(x-asset.width//2,y-asset.height//2),asset)
+    background=im.copy() if logo else None
     small=ImageFont.truetype(S,35);sub=ImageFont.truetype(S,30)
-    center(j['profile'],250,small,c);center(j['category'].upper(),345,sub,c);d.line((430,410,650,410),fill=c,width=3)
+    if logo and pos=='top': place(im,logo,290,540,345); category_y=530; line_y=575
+    elif logo and pos=='corner': place(im,logo,190,200,260);center(j['profile'],390,small,c);category_y=465;line_y=510
+    else: center(j['profile'],250,small,c);category_y=345;line_y=410
+    center(j['category'].upper(),category_y,sub,c);d.line((430,line_y,650,line_y),fill=c,width=3)
     for size in range(78,29,-3):
         f=ImageFont.truetype(F,size)
         try: rows=wrap(d,j['phrase'],f,810)
         except ValueError: continue
         step=int(size*1.38)
-        if len(rows)*step<=680: break
+        if len(rows)*step<=(620 if logo and pos in ('top','corner') else 680): break
     else: raise ValueError('Frase não cabe no layout')
     y=920-(len(rows)-1)*step/2
     for row in rows: center(row,y,f,(255,245,238));y+=step
@@ -59,8 +74,15 @@ def render(j,out):
     if j['song']:
         for i,row in enumerate(wrap(d,j['song'],sub,760)[:3]):center(row,1450+i*42,sub,c)
     center(j['handle'],1610,small,(235,225,225))
+    end=None
+    if logo:
+        end=background;place(end,logo,450,540,790)
+        d=ImageDraw.Draw(end)
+        center('Siga para mais frases',1175,ImageFont.truetype(S,46),(255,245,238))
+        center(j['handle'],1260,small,c)
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);im.save(p/'frame.png');args=['-i',str(p/'frame.png')]
+        if end is not None: end.save(p/'end.png');args+=['-i',str(p/'end.png')]
         if mode=='own':
             download(j['audio_url'],p/'audio');ff(['-ss',str(start),'-i',str(p/'audio'),'-map','0:a:0','-t',str(duration),'-vn','-ar','48000','-ac','2',str(p/'clip.wav')])
             with wave.open(str(p/'clip.wav')) as wav:
@@ -68,7 +90,13 @@ def render(j,out):
             args+=['-i',str(p/'clip.wav')]
         else:args+=['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']
         vf=f"zoompan=z='1.015+0.015*on/{duration*30}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={duration*30}:s=1080x1920:fps=30,fade=t=in:st=0:d=0.6,fade=t=out:st={duration-.6}:d=0.6"
-        ff(args+['-map','0:v:0','-map','1:a:0','-vf',vf,'-t',str(duration),'-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-threads','2','-c:a','aac','-b:a','160k','-movflags','+faststart',str(out)])
+        if end is not None:
+            main_frames=duration*30-75
+            zoom=f"zoompan=z='1.015+0.015*on/{main_frames}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={main_frames}:s=1080x1920:fps=30"
+            filters=f"[0:v]{zoom},setsar=1,fade=t=in:st=0:d=0.5[v0];[1:v]zoompan=z=1:d=75:s=1080x1920:fps=30,setsar=1,fade=t=out:st=2.1:d=0.4[v1];[v0][v1]concat=n=2:v=1:a=0[v]"
+            mapping=['-filter_complex_threads','1','-filter_complex',filters,'-map','[v]','-map','2:a:0']
+        else: mapping=['-map','0:v:0','-map','1:a:0','-vf',vf]
+        ff(args+mapping+['-t',str(duration),'-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-threads','2','-c:a','aac','-b:a','160k','-movflags','+faststart',str(out)])
     print('MP4 criado; modo:',mode)
 if __name__=='__main__':
-    j=json.loads(Path(sys.argv[1]).read_text() if len(sys.argv)>1 else os.environ['AMR_JOB']);out=Path('output');out.mkdir(exist_ok=True);render(j,out/'reel.mp4');(out/'manifest.json').write_text(json.dumps({k:v for k,v in j.items() if k!='audio_url'},ensure_ascii=False,indent=2))
+    j=json.loads(Path(sys.argv[1]).read_text() if len(sys.argv)>1 else os.environ['AMR_JOB']);out=Path('output');out.mkdir(exist_ok=True);render(j,out/'reel.mp4');(out/'manifest.json').write_text(json.dumps({k:v for k,v in j.items() if k not in ('audio_url','logo_b64')},ensure_ascii=False,indent=2))
