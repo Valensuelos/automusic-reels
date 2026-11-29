@@ -35,6 +35,9 @@ def render(j,out):
     for k,n in [('phrase',500),('category',100),('profile',150),('handle',150),('song',350)]:
         if not isinstance(j[k],str) or len(j[k])>n: raise ValueError('Texto inválido')
     if not j['phrase'].strip(): raise ValueError('Frase vazia')
+    if j.get('background','classic')!='classic':
+        from cinematic import render_cinematic
+        return render_cinematic(j,out)
     a,b,c=P[theme]; im=Image.new('RGB',(W,H)); d=ImageDraw.Draw(im)
     for y in range(H):
         t=y/(H-1);d.line((0,y,W,y),fill=tuple(round(a[k]*(1-t)+b[k]*t) for k in range(3)))
@@ -99,4 +102,4 @@ def render(j,out):
         ff(args+mapping+['-t',str(duration),'-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-threads','2','-c:a','aac','-b:a','160k','-movflags','+faststart',str(out)])
     print('MP4 criado; modo:',mode)
 if __name__=='__main__':
-    j=json.loads(Path(sys.argv[1]).read_text() if len(sys.argv)>1 else os.environ['AMR_JOB']);out=Path('output');out.mkdir(exist_ok=True);render(j,out/'reel.mp4');(out/'manifest.json').write_text(json.dumps({k:v for k,v in j.items() if k not in ('audio_url','logo_b64')},ensure_ascii=False,indent=2))
+    j=json.loads(Path(sys.argv[1]).read_text() if len(sys.argv)>1 else os.environ['AMR_JOB']);out=Path('output');out.mkdir(exist_ok=True);render(j,out/'reel.mp4');(out/'manifest.json').write_text(json.dumps({k:v for k,v in j.items() if k not in ('audio_url','logo_b64','background_url')},ensure_ascii=False,indent=2))
